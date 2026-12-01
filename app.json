@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "TUG",
+    "slug": "tug",
+    "version": "1.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#080A12",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.tug.game"
+    },
+    "android": {
+      "package": "com.tug.game",
+      "adaptiveIcon": {
+        "backgroundColor": "#080A12",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "backgroundColor": "#080A12"
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      "expo-asset"
+    ]
+  }
+}
