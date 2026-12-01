@@ -1,43 +1,62 @@
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import type { SoundName } from '../game/types/game.types';
 
-/* All sounds are synthesized by scripts/generate-assets.py (no third-party audio). */
-const SOURCES: Record<SoundName, number> = {
-  grab: require('../../assets/sounds/grab.wav'),
-  release: require('../../assets/sounds/release.wav'),
-  connect: require('../../assets/sounds/connect.wav'),
-  match: require('../../assets/sounds/match.wav'),
-  matchBig: require('../../assets/sounds/match-big.wav'),
-  matchGreat: require('../../assets/sounds/match-great.wav'),
-  combo: require('../../assets/sounds/combo.wav'),
-  gameover: require('../../assets/sounds/gameover.wav'),
-  click: require('../../assets/sounds/click.wav'),
-  grow: require('../../assets/sounds/grow.wav'),
+/* Selected original WAVs from assets/AUDIO (no procedural audio). */
+const SOURCES: Record<SoundName, number[]> = {
+  grab: [require('../../assets/sounds/pickup.wav')],
+  release: [require('../../assets/sounds/release.wav')],
+  connect: [require('../../assets/sounds/connect.wav')],
+  match: [require('../../assets/sounds/match.wav')],
+  matchBig: [require('../../assets/sounds/match-big.wav')],
+  matchGreat: [require('../../assets/sounds/match-big.wav')],
+  combo: [require('../../assets/sounds/match.wav')],
+  gameover: [],
+  click: [],
+  grow: [],
 };
 
 const VOLUME: Record<SoundName, number> = {
-  grab: 0.5,
-  release: 0.4,
-  connect: 0.45,
-  match: 0.7,
-  matchBig: 0.72,
-  matchGreat: 0.78,
-  combo: 0.75,
-  gameover: 0.7,
-  click: 0.5,
-  grow: 0.4,
+  grab: 0.10,
+  release: 0.13,
+  connect: 0.14,
+  match: 0.25,
+  matchBig: 0.28,
+  matchGreat: 0.28,
+  combo: 0.25,
+  gameover: 0,
+  click: 0,
+  grow: 0,
 };
 
-/** Voices per sound so quick repeats can overlap. */
-const VOICES: Partial<Record<SoundName, number>> = { grab: 2, release: 2, match: 2, matchBig: 2, click: 2, grow: 3 };
+const MATCH_SOUNDS = new Set<SoundName>(['match', 'matchBig', 'matchGreat', 'combo']);
+const SOUND_DURATION_MS: Record<SoundName, number> = {
+  grab: 100,
+  release: 130,
+  connect: 115,
+  match: 180,
+  matchBig: 240,
+  matchGreat: 240,
+  combo: 180,
+  gameover: 0,
+  click: 0,
+  grow: 0,
+};
+/** Minimum time between repeated events of the same type. */
+const MIN_GAP_MS = 85;
+const MATCH_SUPPRESSION_MS = 190;
 
-/** Minimum time between two plays of the same sound (ms). */
-const MIN_GAP_MS = 45;
+interface ActiveVoice {
+  player: AudioPlayer;
+  until: number;
+  match: boolean;
+}
 
 class AudioServiceImpl {
   private players = new Map<SoundName, AudioPlayer[]>();
   private cursor = new Map<SoundName, number>();
   private lastPlay = new Map<SoundName, number>();
+  private activeVoices: ActiveVoice[] = [];
+  private matchUntil = 0;
   private enabled = true;
   private initialised = false;
 
@@ -47,9 +66,9 @@ class AudioServiceImpl {
     setAudioModeAsync({ playsInSilentMode: false, interruptionMode: 'mixWithOthers' }).catch(() => {});
     (Object.keys(SOURCES) as SoundName[]).forEach((name) => {
       const voices: AudioPlayer[] = [];
-      for (let i = 0; i < (VOICES[name] ?? 1); i++) {
+      for (const source of SOURCES[name]) {
         try {
-          const p = createAudioPlayer(SOURCES[name]);
+          const p = createAudioPlayer(source);
           p.volume = VOLUME[name];
           voices.push(p);
         } catch {
@@ -79,15 +98,33 @@ class AudioServiceImpl {
     if (!this.initialised) this.init();
     const now = Date.now();
     if (now - (this.lastPlay.get(name) ?? 0) < MIN_GAP_MS) return;
-    this.lastPlay.set(name, now);
+    this.activeVoices = this.activeVoices.filter((voice) => voice.until > now);
+    const isMatch = MATCH_SOUNDS.has(name);
+    if (name === 'connect' && now < this.matchUntil) return;
+    if (!isMatch && this.activeVoices.length >= 2) return;
     const voices = this.players.get(name);
     if (!voices || voices.length === 0) return;
+    if (isMatch) {
+      for (const voice of this.activeVoices) {
+        if (!voice.match) {
+          try {
+            voice.player.pause();
+          } catch {
+            // ignore playback errors
+          }
+        }
+      }
+      this.activeVoices = this.activeVoices.filter((voice) => voice.match);
+      this.matchUntil = now + MATCH_SUPPRESSION_MS;
+    }
+    this.lastPlay.set(name, now);
     const i = this.cursor.get(name) ?? 0;
     this.cursor.set(name, (i + 1) % voices.length);
     const p = voices[i];
     try {
       p.seekTo(0).catch(() => {});
       p.play();
+      this.activeVoices.push({ player: p, until: now + SOUND_DURATION_MS[name], match: isMatch });
     } catch {
       // ignore playback errors (e.g. web autoplay policy)
     }

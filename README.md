@@ -37,7 +37,7 @@ Es wird **kein Development Build** benötigt. Alle verwendeten nativen Module si
 | `npm run typecheck` | TypeScript-Prüfung (`tsc --noEmit`) |
 | `npm run lint` | ESLint (eslint-config-expo) |
 | `npm run simulate` | Balancing-Simulation: Bot spielt 100 Runden, vergleicht „vorher/nachher“ |
-| `python3 scripts/generate-assets.py` | Erzeugt Sounds & Icons neu (braucht numpy + pillow) |
+| `python3 scripts/generate-assets.py` | Erzeugt die Icons neu (braucht pillow); Sounds kommen aus `assets/AUDIO/` |
 
 ---
 
@@ -62,8 +62,8 @@ TUG/
 ├── App.tsx                     Root: Provider, Screen-Wechsel mit Fade-Übergängen
 ├── index.ts                    Expo-Einstiegspunkt
 ├── app.json                    Expo-Konfiguration (Portrait, Dark, Icons)
-├── assets/                     Icons + sounds/*.wav (selbst synthetisiert)
-├── scripts/generate-assets.py  Erzeugt alle Sounds und Icons prozedural
+├── assets/                     Icons + ausgewählte Pack-Sounds in sounds/*.wav
+├── scripts/generate-assets.py  Erzeugt die Icons; Sounds liegen in assets/AUDIO
 ├── simulation/balance.sim.ts   Bot-Simulation fürs Balancing
 ├── __tests__/                  Jest-Tests
 └── src/
@@ -125,7 +125,7 @@ Gespeichert wird per AsyncStorage (Schlüssel `tug:data:v1`): Highscore, gespiel
 
 ## Sound & Haptik
 
-Alle 10 Sounds (grab, release, connect, match, match-big, match-great, grow, combo, gameover, click) sind **selbst synthetisiert** (`scripts/generate-assets.py`) und damit frei von Lizenzen Dritter. Haptik wird nur auf iOS und Android ausgelöst und schaltet sich auf Geräten ohne Unterstützung automatisch ab. Sound und Haptik lassen sich getrennt in den Settings ausschalten, Sound zusätzlich im Pause-Menü und auf dem Startscreen.
+Die fünf verwendeten Sounds stammen aus dem mitgelieferten Free Pop Sound Effects Pack in `assets/AUDIO/` und werden unverändert in `assets/sounds/` verwendet. Haptik wird nur auf iOS und Android ausgelöst und schaltet sich auf Geräten ohne Unterstützung automatisch ab. Sound und Haptik lassen sich getrennt in den Settings ausschalten, Sound zusätzlich im Pause-Menü und auf dem Startscreen.
 
 ---
 
@@ -138,13 +138,13 @@ Alle 10 Sounds (grab, release, connect, match, match-big, match-great, grow, com
 | `npx eslint .` | ✔ 0 Fehler, 0 Warnungen |
 | `npm test` | ✔ 62/62 Tests (Matching, Score, Combo, Physik, Spawn, Game Over, Pause, Tutorial, Speicherung, **Merge on Release, Vorschau, Rückbau, Migration**) |
 | `npm run simulate` | ✔ Zielwerte erfüllt (4+-Gruppen 29 %, Median 65 Züge, 0 % über 150). Zahlen in `BALANCING.md` |
-| `npx expo export` (android / ios / web) | ✔ alle drei Bundles inkl. aller 10 Sounds erfolgreich gebaut |
+| `npx expo export` (android / ios / web) | ✔ alle drei Bundles inkl. der fünf ausgewählten Pack-Sounds erfolgreich gebaut |
 | Browser-Playtest (Chrome, exportierter Web-Build) | ✔ Startscreen (4 Farben), PLAY, Tutorial inkl. neuem Schritt-3-Text, **Merge-on-Release-Vorschau** (3 Ringe + Grössen-Zahl, Screenshot), echter Merge löst auf → Score 30, Auto-Pause/Resume – **0 Konsolenfehler** |
 
 **Wirklich getestet:** alles in der Tabelle oben wurde in dieser Umgebung tatsächlich ausgeführt. Der Browser-Playtest lief auf dem **exportierten Web-Build** (Desktop-Chrome, nicht 390×844). Die Live-Vorschau-Ringe und ein auflösender Merge wurden im Browser bestätigt.
 
 **Nicht geprüft:**
-- **Kein echtes Handy / kein Expo Go:** Ein Lauf auf iPhone oder Android war nicht möglich. **Haptik** (inkl. des neuen „grow“-Ticks) und die **Audiowiedergabe auf dem Gerät** sind deshalb nicht verifiziert – nur, dass alle Sounds erzeugt und gebündelt werden.
+- **Kein echtes Handy / kein Expo Go:** Ein Lauf auf iPhone oder Android war nicht möglich. **Haptik** und die **Audiowiedergabe auf dem Gerät** sind deshalb nicht verifiziert – nur, dass die ausgewählten Pack-Sounds gebündelt werden.
 - Der automatisierte Browser-Test nutzt echte Maus-Drags (atomar). Eine 4er-/5er-Gruppe im Browser wurde **nicht** eigens erzwungen; grosse Gruppen sind über Unit-Tests und die Simulation (29 % 4+-Gruppen) abgedeckt. Das viewport-genaue Format 390×844 wurde nicht gesetzt.
 
 ## Fehlerbehebung
