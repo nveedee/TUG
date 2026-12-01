@@ -1,5 +1,6 @@
 import { GAME_CONFIG, type PhysicsConfig } from '../../constants/gameConfig';
 import type { World } from '../types/game.types';
+import { repairWorld, worldNeedsRepair } from '../state/World';
 import { applyBoundaryForces, applyRepulsion, clampNodeToBounds, clampPoint } from './Collision';
 import { applySpringForces } from './Spring';
 
@@ -16,6 +17,7 @@ export class PhysicsEngine {
   private fx = new Float64Array(64);
   private fy = new Float64Array(64);
   private indexOf = new Map<number, number>();
+  private validatedWorld: World | null = null;
 
   constructor(private readonly cfg: PhysicsConfig = GAME_CONFIG.physics) {}
 
@@ -30,7 +32,12 @@ export class PhysicsEngine {
    */
   advance(world: World, frameDt: number, onStep?: (h: number) => void): number {
     const h = this.cfg.fixedDt;
-    this.accumulator += Math.min(Math.max(frameDt, 0), this.cfg.maxFrameDt);
+    if (!Number.isFinite(frameDt) || frameDt <= 0) return 0;
+    if (this.validatedWorld !== world) {
+      if (worldNeedsRepair(world)) repairWorld(world, this.cfg);
+      this.validatedWorld = world;
+    }
+    this.accumulator += Math.min(frameDt, this.cfg.maxFrameDt);
     let steps = 0;
     while (this.accumulator >= h && steps < this.cfg.maxSubSteps) {
       this.step(world, h);
@@ -44,9 +51,14 @@ export class PhysicsEngine {
 
   /** One fixed physics step. */
   step(world: World, h: number): void {
+    if (this.validatedWorld !== world) {
+      if (worldNeedsRepair(world)) repairWorld(world, this.cfg);
+      this.validatedWorld = world;
+    }
     const cfg = this.cfg;
     const nodes = world.nodes;
     const n = nodes.length;
+    const maxSpeed = Number.isFinite(cfg.maxSpeed) && cfg.maxSpeed > 0 ? cfg.maxSpeed : 1700;
     if (this.fx.length < n) {
       this.fx = new Float64Array(n * 2);
       this.fy = new Float64Array(n * 2);
@@ -74,8 +86,8 @@ export class PhysicsEngine {
         const instVx = (p.x - node.x) / h;
         const instVy = (p.y - node.y) / h;
         const alpha = 0.22;
-        drag.vx += (instVx - drag.vx) * alpha;
-        drag.vy += (instVy - drag.vy) * alpha;
+        drag.vx = Math.max(-maxSpeed, Math.min(maxSpeed, drag.vx + (instVx - drag.vx) * alpha));
+        drag.vy = Math.max(-maxSpeed, Math.min(maxSpeed, drag.vy + (instVy - drag.vy) * alpha));
         node.x = p.x;
         node.y = p.y;
         node.vx = drag.vx;
@@ -88,7 +100,6 @@ export class PhysicsEngine {
     applyBoundaryForces(nodes, world.bounds, fx, fy, cfg);
 
     const dragFactor = Math.exp(-cfg.airDrag * h);
-    const maxSpeed = cfg.maxSpeed;
     for (let i = 0; i < n; i++) {
       if (i === dragIndex) continue;
       const node = nodes[i];
@@ -115,6 +126,7 @@ export class PhysicsEngine {
     const dragId = world.drag?.nodeId;
     for (const n of world.nodes) {
       if (n.id === dragId) continue;
+      if (!Number.isFinite(n.vx) || !Number.isFinite(n.vy)) continue;
       const s = n.vx * n.vx + n.vy * n.vy;
       if (s > max) max = s;
     }
@@ -127,10 +139,10 @@ export class PhysicsEngine {
     if (!drag) return;
     const node = world.nodes.find((n) => n.id === drag.nodeId);
     if (node) {
-      let vx = drag.vx;
-      let vy = drag.vy;
+      let vx = Number.isFinite(drag.vx) ? drag.vx : 0;
+      let vy = Number.isFinite(drag.vy) ? drag.vy : 0;
       const sp = Math.hypot(vx, vy);
-      if (sp > maxThrowSpeed) {
+      if (Number.isFinite(maxThrowSpeed) && maxThrowSpeed > 0 && sp > maxThrowSpeed) {
         vx *= maxThrowSpeed / sp;
         vy *= maxThrowSpeed / sp;
       }

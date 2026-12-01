@@ -45,15 +45,37 @@ describe('StorageService', () => {
   });
 
   it('reports failed saves without throwing', async () => {
-    const setItem = jest.spyOn(AsyncStorage, 'setItem').mockRejectedValueOnce(new Error('storage unavailable'));
+    const setItem = AsyncStorage.setItem as jest.Mock;
+    setItem.mockRejectedValueOnce(new Error('storage unavailable'));
     await expect(StorageService.save(DEFAULT_DATA)).resolves.toBe(false);
-    setItem.mockRestore();
+  });
+
+  it('returns defaults on storage read failure', async () => {
+    const getItem = AsyncStorage.getItem as jest.Mock;
+    getItem.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(StorageService.load()).resolves.toEqual(DEFAULT_DATA);
   });
 
   it('survives corrupt data', async () => {
     await AsyncStorage.setItem(STORAGE_KEY, '{not json');
     expect(await StorageService.load()).toEqual(DEFAULT_DATA);
     expect(mergeWithDefaults({ stats: { highScore: -5, gamesPlayed: 'x' } })).toEqual(DEFAULT_DATA);
+  });
+
+  it('keeps valid fields when optional fields are missing and bounds huge values', () => {
+    const data = mergeWithDefaults({ stats: { highScore: 42, totalScore: 1e100 }, settings: { soundEnabled: false } });
+    expect(data.stats.highScore).toBe(42);
+    expect(data.stats.gamesPlayed).toBe(0);
+    expect(data.stats.totalScore).toBe(Number.MAX_SAFE_INTEGER);
+    expect(data.settings.soundEnabled).toBe(false);
+    expect(data.settings.hapticsEnabled).toBe(true);
+  });
+
+  it('serializes repeated saves so the latest value wins', async () => {
+    const first = { ...DEFAULT_DATA, stats: { ...DEFAULT_DATA.stats, highScore: 10 } };
+    const second = { ...DEFAULT_DATA, stats: { ...DEFAULT_DATA.stats, highScore: 20 } };
+    await Promise.all([StorageService.save(first), StorageService.save(second)]);
+    await expect(StorageService.load()).resolves.toMatchObject({ stats: { highScore: 20 } });
   });
 
   it('migrates old v2 data: keeps score/settings, drops removed fields', () => {

@@ -45,8 +45,11 @@ export const DEFAULT_DATA: PersistedData = {
   tutorialDone: false,
 };
 
+const MAX_STORED_VALUE = Number.MAX_SAFE_INTEGER;
+
 function num(v: unknown, fallback: number): number {
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return fallback;
+  return Math.min(MAX_STORED_VALUE, Math.floor(v));
 }
 
 function bool(v: unknown, fallback: boolean): boolean {
@@ -81,25 +84,35 @@ export function mergeWithDefaults(raw: unknown): PersistedData {
 
 /** Folds a finished round into the persistent statistics. */
 export function applyGameResult(data: PersistedData, summary: GameSummary): { data: PersistedData; isNewBest: boolean } {
-  const s = data.stats;
-  const isNewBest = summary.score > s.highScore;
+  const current = mergeWithDefaults(data);
+  const s = current.stats;
+  const score = num(summary.score, 0);
+  const combinations = num(summary.combinations, 0);
+  const largestGroup = num(summary.largestGroup, 0);
+  const moves = num(summary.moves, 0);
+  const bestMultiplier = num(summary.bestMultiplier, 0);
+  const nodesCleared = num(summary.nodesCleared, 0);
+  const add = (a: number, b: number): number => Math.min(MAX_STORED_VALUE, a + b);
+  const isNewBest = score > s.highScore;
   return {
     isNewBest,
     data: {
-      ...data,
+      ...current,
       stats: {
-        highScore: Math.max(s.highScore, summary.score),
-        gamesPlayed: s.gamesPlayed + 1,
-        totalCombinations: s.totalCombinations + summary.combinations,
-        bestCombo: Math.max(s.bestCombo, summary.bestMultiplier),
-        largestGroup: Math.max(s.largestGroup, summary.largestGroup),
-        totalNodesCleared: s.totalNodesCleared + summary.nodesCleared,
-        totalMoves: s.totalMoves + summary.moves,
-        totalScore: s.totalScore + summary.score,
+        highScore: Math.max(s.highScore, score),
+        gamesPlayed: add(s.gamesPlayed, 1),
+        totalCombinations: add(s.totalCombinations, combinations),
+        bestCombo: Math.max(s.bestCombo, bestMultiplier),
+        largestGroup: Math.max(s.largestGroup, largestGroup),
+        totalNodesCleared: add(s.totalNodesCleared, nodesCleared),
+        totalMoves: add(s.totalMoves, moves),
+        totalScore: add(s.totalScore, score),
       },
     },
   };
 }
+
+let saveQueue: Promise<void> = Promise.resolve();
 
 export const StorageService = {
   async load(): Promise<PersistedData> {
@@ -113,12 +126,15 @@ export const StorageService = {
   },
 
   async save(data: PersistedData): Promise<boolean> {
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-      return true;
-    } catch {
-      // Persistence is best effort – the game keeps running.
-      return false;
-    }
+    const operation = saveQueue.then(async () => {
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(mergeWithDefaults(data)));
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    saveQueue = operation.then(() => undefined, () => undefined);
+    return operation;
   },
 };

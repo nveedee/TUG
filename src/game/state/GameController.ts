@@ -39,7 +39,7 @@ import type {
   WarningLevel,
   World,
 } from '../types/game.types';
-import { ensureConnected, removeNodes } from './World';
+import { ensureConnected, removeNodes, repairWorld } from './World';
 
 export interface GameEvents {
   onStructureChange?: (model: RenderModel) => void;
@@ -87,6 +87,11 @@ interface Particle {
 }
 
 const TUTORIAL_DRAG_DISTANCE = 70;
+
+function safeCounter(value: number): number {
+  if (!Number.isFinite(value) || value < 0) return 0;
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(value));
+}
 
 function easeOutBack(t: number): number {
   const c1 = 1.70158;
@@ -187,6 +192,7 @@ export class GameController {
       this.bag = init.bag;
       this.tutorialNodeIds = init.tutorialNodeIds;
     }
+    repairWorld(this.world, this.cfg.physics);
     this.tutorialStep = options.tutorial && !this.preview ? 0 : -1;
 
     for (let i = NODE_SLOTS - 1; i >= 0; i--) this.freeNodeSlots.push(i);
@@ -229,6 +235,7 @@ export class GameController {
   }
 
   summary(reason: GameSummary['reason']): GameSummary {
+    this.repairCounters();
     return {
       score: this.score,
       combinations: this.combinations,
@@ -245,7 +252,7 @@ export class GameController {
   /** Touch down. Returns true if a node was grabbed. */
   grab(x: number, y: number): boolean {
     if (this.phase === 'over' || this.paused) return false;
-    if (this.phase === 'dragging') this.release();
+    if (this.phase === 'dragging') return false;
 
     const node = this.pickNode(x, y);
     if (!node) return false;
@@ -276,6 +283,7 @@ export class GameController {
   dragTo(x: number, y: number): void {
     const drag = this.world.drag;
     if (!drag || this.phase !== 'dragging') return;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const d = Math.hypot(x - this.lastDragX, y - this.lastDragY);
     this.moveDistance += d;
     this.lastDragX = x;
@@ -323,6 +331,7 @@ export class GameController {
 
   /** Board size changed (e.g. window resize on web): keep nodes inside. */
   resize(bounds: Bounds): void {
+    if (!Number.isFinite(bounds.width) || !Number.isFinite(bounds.height) || bounds.width <= 0 || bounds.height <= 0) return;
     const b = this.world.bounds;
     if (Math.abs(b.width - bounds.width) < 0.5 && Math.abs(b.height - bounds.height) < 0.5) return;
     this.world.bounds = { width: bounds.width, height: bounds.height };
@@ -346,8 +355,9 @@ export class GameController {
    * Returns true if anything visual may have changed.
    */
   update(frameDt: number): boolean {
+    this.repairCounters();
     if (this.paused) return false;
-    const dt = Math.min(Math.max(frameDt, 0), this.cfg.physics.maxFrameDt);
+    const dt = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, this.cfg.physics.maxFrameDt) : 0;
     this.time += dt;
 
     if (this.phase !== 'over') {
@@ -450,6 +460,7 @@ export class GameController {
    */
   checkMatches(): number {
     if (this.phase === 'over') return 0;
+    this.repairCounters();
     const r = this.world.radius;
     const groups = getMatchingGroups(this.world.nodes, {
       contactTolerance: r * this.cfg.matching.contactToleranceFactor,
@@ -465,7 +476,7 @@ export class GameController {
       topMultiplier = Math.max(topMultiplier, multiplier);
       maxSize = Math.max(maxSize, group.length);
       const points = scoreForGroup(group.length, multiplier);
-      this.score += points;
+      this.score = Math.min(Number.MAX_SAFE_INTEGER, this.score + points);
       this.combinations++;
       this.nodesCleared += group.length;
       if (group.length > this.largestGroup) this.largestGroup = group.length;
@@ -520,6 +531,14 @@ export class GameController {
   }
 
   // -------------------------------------------------------------- preview
+
+  private repairCounters(): void {
+    this.score = safeCounter(this.score);
+    this.moves = safeCounter(this.moves);
+    this.combinations = safeCounter(this.combinations);
+    this.largestGroup = safeCounter(this.largestGroup);
+    this.nodesCleared = safeCounter(this.nodesCleared);
+  }
 
   /** Recomputes the live preview of the dragged node's same-colour cluster. */
   private updatePreview(): void {

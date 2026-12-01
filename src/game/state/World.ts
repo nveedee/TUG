@@ -15,6 +15,117 @@ export function createWorld(bounds: Bounds, radius: number): World {
   };
 }
 
+function finitePositive(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function finiteNonNegativeInteger(value: number, fallback: number): number {
+  return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
+
+function finiteNonNegative(value: number, fallback: number): number {
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+/** Returns whether a world needs the slower structural repair path. */
+export function worldNeedsRepair(world: World): boolean {
+  if (!Array.isArray(world.nodes) || !Array.isArray(world.springs)) return true;
+  if (!Number.isFinite(world.bounds.width) || !Number.isFinite(world.bounds.height) || world.bounds.width <= 0 || world.bounds.height <= 0) return true;
+  if (!Number.isFinite(world.radius) || world.radius <= 0) return true;
+  for (const node of world.nodes) {
+    if (!Number.isSafeInteger(node.id) || node.id <= 0) return true;
+    if (!Number.isFinite(node.x) || !Number.isFinite(node.y) || !Number.isFinite(node.vx) || !Number.isFinite(node.vy)) return true;
+    if (!Number.isFinite(node.mass) || node.mass <= 0 || !Number.isFinite(node.radius) || node.radius <= 0) return true;
+    if (!Number.isInteger(node.color) || node.color < 0 || node.color >= GAME_CONFIG.colorCount) return true;
+  }
+  for (const spring of world.springs) {
+    if (!Number.isSafeInteger(spring.id) || spring.id <= 0) return true;
+    if (!Number.isFinite(spring.restLength) || !Number.isFinite(spring.stiffness) || !Number.isFinite(spring.damping)) return true;
+  }
+  if (world.drag) {
+    if (!Number.isSafeInteger(world.drag.nodeId) || world.drag.nodeId <= 0) return true;
+    if (!Number.isFinite(world.drag.targetX) || !Number.isFinite(world.drag.targetY)) return true;
+    if (!Number.isFinite(world.drag.vx) || !Number.isFinite(world.drag.vy)) return true;
+  }
+  return false;
+}
+
+/**
+ * Repairs externally supplied or corrupted world state before physics uses it.
+ * Normal gameplay never needs this path, but it prevents malformed state from
+ * turning into NaN forces, stale links, or invalid render data.
+ */
+export function repairWorld(world: World, physics: PhysicsConfig = GAME_CONFIG.physics): void {
+  const width = Math.max(1, finitePositive(world.bounds.width, 1));
+  const height = Math.max(1, finitePositive(world.bounds.height, 1));
+  world.bounds = { width, height };
+
+  const radius = Math.min(finitePositive(world.radius, GAME_CONFIG.radius.min), width / 2, height / 2);
+  world.radius = Math.max(0.5, radius);
+  const maxSpeed = finitePositive(physics.maxSpeed, 1700);
+
+  const nodesById = new Map<number, GameNode>();
+  const nodes: GameNode[] = [];
+  for (const node of Array.isArray(world.nodes) ? world.nodes : []) {
+    if (!Number.isSafeInteger(node.id) || node.id <= 0 || nodesById.has(node.id)) continue;
+    node.radius = world.radius;
+    node.mass = finitePositive(node.mass, physics.nodeMass);
+    node.color = Number.isInteger(node.color) && node.color >= 0 && node.color < GAME_CONFIG.colorCount ? node.color : 0;
+    node.vx = Number.isFinite(node.vx) ? Math.max(-maxSpeed, Math.min(maxSpeed, node.vx)) : 0;
+    node.vy = Number.isFinite(node.vy) ? Math.max(-maxSpeed, Math.min(maxSpeed, node.vy)) : 0;
+    const minX = node.radius;
+    const maxX = Math.max(minX, width - node.radius);
+    const minY = node.radius;
+    const maxY = Math.max(minY, height - node.radius);
+    node.x = Number.isFinite(node.x) ? Math.max(minX, Math.min(maxX, node.x)) : (minX + maxX) / 2;
+    node.y = Number.isFinite(node.y) ? Math.max(minY, Math.min(maxY, node.y)) : (minY + maxY) / 2;
+    node.links = [];
+    nodesById.set(node.id, node);
+    nodes.push(node);
+  }
+  world.nodes = nodes;
+
+  const springs: Spring[] = [];
+  const springIds = new Set<number>();
+  const endpointPairs = new Set<string>();
+  for (const spring of Array.isArray(world.springs) ? world.springs : []) {
+    if (!Number.isSafeInteger(spring.id) || spring.id <= 0 || springIds.has(spring.id)) continue;
+    if (spring.a === spring.b || !nodesById.has(spring.a) || !nodesById.has(spring.b)) continue;
+    const a = Math.min(spring.a, spring.b);
+    const b = Math.max(spring.a, spring.b);
+    const pair = `${a}:${b}`;
+    if (endpointPairs.has(pair)) continue;
+    spring.restLength = clampRestLength(
+      world,
+      Number.isFinite(spring.restLength) ? spring.restLength : physics.restPreferredFactor * world.radius,
+      physics,
+    );
+    spring.stiffness = finitePositive(spring.stiffness, physics.springStiffness);
+    spring.damping = finiteNonNegative(spring.damping, physics.springDamping);
+    springs.push(spring);
+    springIds.add(spring.id);
+    endpointPairs.add(pair);
+    nodesById.get(spring.a)?.links.push(spring.b);
+    nodesById.get(spring.b)?.links.push(spring.a);
+  }
+  world.springs = springs;
+
+  const maxNodeId = nodes.reduce((max, node) => Math.max(max, node.id), 0);
+  const maxSpringId = springs.reduce((max, spring) => Math.max(max, spring.id), 0);
+  world.nextNodeId = Math.max(maxNodeId + 1, finiteNonNegativeInteger(world.nextNodeId, 1));
+  world.nextSpringId = Math.max(maxSpringId + 1, finiteNonNegativeInteger(world.nextSpringId, 1));
+
+  if (!world.drag || !nodesById.has(world.drag.nodeId)) {
+    world.drag = null;
+  } else {
+    const node = nodesById.get(world.drag.nodeId)!;
+    world.drag.targetX = Number.isFinite(world.drag.targetX) ? world.drag.targetX : node.x;
+    world.drag.targetY = Number.isFinite(world.drag.targetY) ? world.drag.targetY : node.y;
+    world.drag.vx = Number.isFinite(world.drag.vx) ? Math.max(-maxSpeed, Math.min(maxSpeed, world.drag.vx)) : 0;
+    world.drag.vy = Number.isFinite(world.drag.vy) ? Math.max(-maxSpeed, Math.min(maxSpeed, world.drag.vy)) : 0;
+  }
+}
+
 export function addNode(
   world: World,
   x: number,
@@ -53,7 +164,8 @@ export function distance(a: { x: number; y: number }, b: { x: number; y: number 
 export function clampRestLength(world: World, length: number, physics: PhysicsConfig = GAME_CONFIG.physics): number {
   const min = world.radius * physics.restMinFactor;
   const max = world.radius * physics.restMaxFactor;
-  return Math.max(min, Math.min(max, length));
+  const safeLength = Number.isFinite(length) ? length : world.radius * physics.restPreferredFactor;
+  return Math.max(min, Math.min(max, safeLength));
 }
 
 export function areConnected(world: World, a: number, b: number): boolean {
